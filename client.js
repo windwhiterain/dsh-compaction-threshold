@@ -43,6 +43,7 @@ const zh = {
   'number.thousand': '{value}K',
   'number.million': '{value}M',
   'error.command': '阈值修改失败：{message}',
+  'error.notMaterialized': '这个会话还没有实体化',
   'error.unavailable': '宿主没有提供 /compaction-threshold 命令',
 }
 
@@ -60,6 +61,7 @@ const en = {
   'number.thousand': '{value}K',
   'number.million': '{value}M',
   'error.command': 'The threshold was not changed: {message}',
+  'error.notMaterialized': 'This session is not materialized yet',
   'error.unavailable': 'This host offers no /compaction-threshold command',
 }
 
@@ -259,7 +261,7 @@ window.__ModuleLoader__.load({
         const sessions = ctx.sessions
         const submit = async (sessionId, argument) => {
           const live = sessions.binding(sessionId)?.session
-          if (live === undefined) throw new Error('this session is not materialized yet')
+          if (live === undefined) throw new Error(t('error.notMaterialized'))
           const result = await live.command(`/compaction-threshold ${argument}`)
           if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
           if (!result.value.matched) throw new Error(t('error.unavailable'))
