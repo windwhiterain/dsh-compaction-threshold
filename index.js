@@ -29,8 +29,14 @@
  */
 
 import { Service } from '@deepseek-ai/cordis'
-import { formatPercent, isUsableRatio, parseThresholdInput, resolveInheritedOverride } from './lib/policy.js'
-import { THRESHOLD_ENGINE } from './lib/brand.js'
+import {
+  formatPercent,
+  isUsableRatio,
+  parseThresholdInput,
+  presetMountsEngine,
+  resolveInheritedOverride,
+} from './lib/policy.js'
+import { ENGINE_MODULE, THRESHOLD_ENGINE } from './lib/brand.js'
 
 /** Storage domain name; a storage unit name must match `/^[a-z][a-z0-9_]*$/`. */
 const DOMAIN_NAME = 'compaction_threshold'
@@ -110,6 +116,17 @@ export default class CompactionThresholdService extends Service {
     /** The preset's own ratio and retention, reported by the engine row. */
     this.configured = { ratio: null, retainRatio: null }
     this.domain = null
+    /**
+     * Preset roster and composition rows the gate reads, or null until the
+     * registry answers. A session that has not run is gated on this rather than
+     * on a live Agent, which it does not have yet.
+     */
+    this.presetInventory = null
+    void this.refreshPresetInventory()
+    ctx.on('agent-preset/selected', () => {
+      this.presetInventory = null
+      void this.refreshPresetInventory()
+    })
 
     ctx.inject(['storageDomain'], (child) => {
       child.effect(() => {
@@ -429,19 +446,72 @@ export default class CompactionThresholdService extends Service {
    * A deployment composing no preset roster falls back to the agent's own realm,
    * which is where a host-plane backend publishes.
    *
-   * A session with no registered agent reports true: creation mounts the preset
-   * before publishing the agent, so an unregistered agent is one whose
-   * composition is not yet known, and withholding the control from a session
-   * that is still being created is the worse error.
+   * A session this process has not run has no Agent to ask, so its composition
+   * is read from the preset its header records; see
+   * {@link CompactionThresholdService.presetMountsEngine}.
    *
-   * @param sessionId - session whose agent composition is inspected.
+   * @param sessionId - session whose composition is inspected.
    * @returns whether a ratio written for that session would be honored.
    */
   hasEngine(sessionId) {
     const agent = this.ctx.get('agents')?.get(sessionId)
-    if (agent === undefined) return true
+    if (agent === undefined) return this.presetMountsEngine(sessionId)
     const engine = this.ctx.get('agentPresets')?.serviceFor(agent, 'compaction')
       ?? agent.ctx.get('compaction')
     return engine?.[THRESHOLD_ENGINE] === true
+  }
+
+  /**
+   * Whether the preset one unstarted session names mounts this engine.
+   *
+   * A session with no Agent is one this process has not run yet — created,
+   * archived, or left over from a restart — and the composition it will receive
+   * is still the preset its header records, or the deployment default when the
+   * header names none. Reading the declared composition answers for those
+   * sessions instead of guessing, which is what kept the chip in composers whose
+   * preset never mounts the engine.
+   *
+   * @param sessionId - session whose recorded preset is read.
+   * @returns whether a ratio written for that session would be honoured. True
+   * while no preset can be identified: the registry may not have answered yet,
+   * and withholding the control from a session still being composed is the
+   * worse error.
+   */
+  presetMountsEngine(sessionId) {
+    const presets = this.ctx.get('agentPresets')
+    const inventory = this.presetInventory
+    if (presets === undefined || inventory === null) {
+      void this.refreshPresetInventory()
+      return true
+    }
+    const wanted = this.ctx.get('sessions')?.get(sessionId)?.header?.agentPreset
+    if (wanted !== undefined && !inventory.some(preset => preset.id === wanted)) {
+      // A preset declared after the last read, so the cached roster predates it.
+      void this.refreshPresetInventory()
+    }
+    return presetMountsEngine(inventory, wanted, presets.defaultId)
+  }
+
+  /**
+   * Read the preset roster the gate answers from, caching it.
+   *
+   * The roster is a point-in-time read, so a preset added or recomposed after it
+   * is answered from the next read; `agent-preset/selected` drops the cache when
+   * a session's own composition changes.
+   *
+   * @returns after the cache is refreshed or the registry declined to answer.
+   */
+  async refreshPresetInventory() {
+    const presets = this.ctx.get('agentPresets')
+    if (presets === undefined) return
+    try {
+      this.presetInventory = await presets.compositionInventory()
+    } catch (error) {
+      this.presetInventory = null
+      this.ctx.logger.warn(
+        `compaction-threshold: preset compositions cannot be read (${error instanceof Error ? error.message : String(error)}); `
+        + 'sessions with no running agent keep the composer control until they do',
+      )
+    }
   }
 }

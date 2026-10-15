@@ -2,8 +2,9 @@
  * Offline probe for the pure policy module.
  *
  * Runs without a Harness, a host, or any dependency: `node probe/probe.mjs`.
- * It covers the threshold arithmetic, the range selection, and the command
- * grammar — the parts of this plugin that a live run only exercises indirectly.
+ * It covers the threshold arithmetic, the range selection, the command
+ * grammar, and the preset gate that decides where the composer chip appears —
+ * the parts of this plugin that a live run only exercises indirectly.
  */
 
 import assert from 'node:assert/strict'
@@ -13,12 +14,13 @@ import {
   formatPercent,
   isUsableRatio,
   parseThresholdInput,
+  presetMountsEngine,
   resolveInheritedOverride,
   resolvePolicy,
   resolveSpec,
   selectCompactableRange,
 } from '../lib/policy.js'
-import { THRESHOLD_ENGINE } from '../lib/brand.js'
+import { ENGINE_MODULE, THRESHOLD_ENGINE } from '../lib/brand.js'
 
 // A second instance of the brand module stands in for the one source hot reload
 // installs after an edit. A module-local `Symbol` would hand it a different key
@@ -220,6 +222,59 @@ test('the walk stops at the depth cap', () => {
 test('the engine brand is one registry key across module generations', () => {
   assert.equal(reloadedBrand.THRESHOLD_ENGINE, THRESHOLD_ENGINE)
   assert.equal(THRESHOLD_ENGINE, Symbol.for('dsh-compaction-threshold/engine'))
+  assert.equal(reloadedBrand.ENGINE_MODULE, ENGINE_MODULE)
+})
+
+// The composer chip appears only where a preset's composition declares the
+// engine row. A probe that only drove the engine-bearing preset passed while
+// `hasEngine` answered `true` for every session without a running Agent, so the
+// chip showed across the sidebar after any host restart. These cases name the
+// preset each side of that boundary.
+
+// One deployment's roster: `whiting` mounts the engine inside its compaction
+// group, the shipped presets keep `@deepseek-ai/dsh-compaction-basic`, and
+// `minimal` mounts no compaction row at all.
+const roster = [
+  { id: 'standard', rows: [{ moduleName: '@deepseek-ai/dsh-compaction-basic', enabled: true }] },
+  { id: 'cordis', rows: [{ moduleName: '@deepseek-ai/dsh-compaction-basic', enabled: true }] },
+  { id: 'minimal', rows: [{ moduleName: '@deepseek-ai/dsh-persona', enabled: true }] },
+  { id: 'whiting', rows: [{ moduleName: ENGINE_MODULE, enabled: true }, { moduleName: '@deepseek-ai/dsh-command-compact', enabled: true }] },
+]
+
+test('a session whose preset declares the engine keeps the chip', () => {
+  assert.equal(presetMountsEngine(roster, 'whiting', 'whiting'), true)
+})
+
+test('a session on a shipped preset has no chip before it runs', () => {
+  assert.equal(presetMountsEngine(roster, 'standard', 'whiting'), false)
+  assert.equal(presetMountsEngine(roster, 'cordis', 'whiting'), false)
+  assert.equal(presetMountsEngine(roster, 'minimal', 'whiting'), false)
+})
+
+test('a session recording no preset follows the deployment default', () => {
+  assert.equal(presetMountsEngine(roster, undefined, 'whiting'), true)
+  assert.equal(presetMountsEngine(roster, undefined, 'standard'), false)
+})
+
+test('a preset nothing declares has no chip', () => {
+  assert.equal(presetMountsEngine(roster, 'retired', 'whiting'), false)
+})
+
+test('the gate keeps the chip while no preset can be named', () => {
+  assert.equal(presetMountsEngine(roster, undefined, undefined), true)
+})
+
+test('a disabled engine row is not a mounted engine', () => {
+  const disabled = [{ id: 'whiting', rows: [{ moduleName: ENGINE_MODULE, enabled: false }] }]
+  assert.equal(presetMountsEngine(disabled, 'whiting', 'whiting'), false)
+  // A `!!js` enablement a static read cannot decide is read as mounted: only a
+  // Loader context can rule on it, and withholding the control is the worse error.
+  const conditional = [{ id: 'whiting', rows: [{ moduleName: ENGINE_MODULE, enabled: 'conditional' }] }]
+  assert.equal(presetMountsEngine(conditional, 'whiting', 'whiting'), true)
+})
+
+test('a broken preset whose rows cannot be read has no chip', () => {
+  assert.equal(presetMountsEngine([], 'whiting', 'whiting'), false)
 })
 
 console.log(`\n${checks} probes passed`)

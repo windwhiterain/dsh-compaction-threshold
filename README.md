@@ -75,6 +75,15 @@ Keep `command-compact` and `tool-result-pruner` exactly as they were. Omit
 `thresholdRatio` on the engine row to follow the backend default (0.8); state it
 to give that preset a different starting point.
 
+**The composer chip appears only in sessions whose preset declares the engine
+row.** Swap it in as many presets as you want the knob to be adjustable in, and
+leave it out of the rest: a session on a preset that still mounts
+`@deepseek-ai/dsh-compaction-basic` has no chip, and `/compaction-threshold`
+there reports that nothing would honour the value instead of storing one. Note
+that a session recording no preset composes the deployment's default, so the
+chip follows whichever preset is the default — set `selectedDefault` in
+`agent-preset-registry` if the default is not the preset you are adjusting.
+
 **Restart the host afterwards.** A new dependency is read at startup, so the row
 cannot resolve in the running process, and applying the preset swap before that
 restart leaves new sessions mounting an unresolved row. `deploy/` holds the same
@@ -206,8 +215,9 @@ node probe/probe.mjs
 
 The probe drives the pure policy module without a host: the window fraction and
 its retention, the command grammar, range selection, the inheritance walk (direct
-parent, ancestor skipping, unusable values, cycle safety, depth cap), and the
-engine brand's survival across module generations. 21 probes pass.
+parent, ancestor skipping, unusable values, cycle safety, depth cap), the
+engine brand's survival across module generations, and the preset gate that
+decides where the chip appears. 28 probes pass.
 
 Further probes need no browser. `probe/session-tools.mjs` decodes the zstd-framed
 session logs and reports each stored session's preset, tool catalog, and
@@ -333,6 +343,17 @@ Other rules that matter here:
   the registry assigns the key unconditionally and a `SessionSummary` forwards
   these values through `api-session/added`, whose lossless-JSON check rejects an
   `undefined` member.
+- **A session this process has not run is gated on its declared preset, not on a
+  live Agent.** Such a session has none to ask, and its composition is whatever
+  its header records — or the deployment default when the header names none, so
+  with the default preset carrying the engine the chip is right to appear. The
+  roster is a point-in-time read, cached and dropped on `agent-preset/selected`;
+  until the registry answers, and for a preset nothing declares, the gate keeps
+  the control rather than withholding it from a session still being composed.
+  Answering `true` for every unregistered session instead of reading the roster
+  put the chip across the whole sidebar after any host restart, which is how
+  this shipped; `presetMountsEngine` in `lib/policy.js` is the pure decision and
+  the probes cover both sides of the boundary.
 - **The chip renders beside the context meter, not inside it.** The built-in
   meter's popover has no extension slot, so the effective trigger is repeated in
   this chip's own tooltip and menu heading.
